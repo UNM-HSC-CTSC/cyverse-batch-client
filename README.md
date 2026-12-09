@@ -1,4 +1,4 @@
-# terrain-batch-client
+# cyverse-batch-client
 
 A small command-line client for submitting and monitoring **batch** analyses in the CyVerse
 Discovery Environment (DE) through the [Terrain](https://github.com/cyverse-de/terrain) API,
