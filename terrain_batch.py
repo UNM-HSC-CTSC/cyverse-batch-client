@@ -34,6 +34,7 @@ Moving data in and out of the data store is out of scope: use gocmd (or the DE U
 import argparse
 import base64
 import getpass
+import ipaddress
 import json
 import os
 import re
@@ -49,11 +50,41 @@ DEFAULT_ZONE = os.environ.get("TERRAIN_ZONE", "swcactiZone")
 TERMINAL = {"Completed", "Failed", "Canceled"}
 
 
+def check_server(server):
+    """Require https, except plain http to this machine (for testing against a local server)."""
+    u = urllib.parse.urlsplit(server)
+    if u.scheme == "https" and u.hostname:
+        return
+    if u.scheme == "http" and u.hostname:
+        try:
+            if u.hostname == "localhost" or ipaddress.ip_address(u.hostname).is_loopback:
+                return
+        except ValueError:
+            pass
+    sys.exit(f"--server must be an https:// URL (plain http is allowed only for localhost): "
+             f"{server!r}")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects. urllib would otherwise resend the Authorization header (password
+    or token) to wherever the redirect points, even another host or a plain-http URL.
+    Terrain's API doesn't redirect, so one means a misconfigured or hostile server."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"refusing redirect to {newurl}",
+                                     headers, fp)
+
+
 class Terrain:
-    def __init__(self, server, user, password, insecure=False):
+    def __init__(self, server, user, password):
+        check_server(server)
         self.base = server.rstrip("/") + "/terrain"
         self.user, self.password = user, password
-        self.ctx = ssl._create_unverified_context() if insecure else None
+        # Verifies the certificate and hostname; no TLS older than 1.2.
+        ctx = ssl.create_default_context()
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=ctx), NoRedirect())
         self.token = None
 
     def _raw(self, method, path, params=None, body=None, headers=None, text_only=False):
@@ -64,7 +95,7 @@ class Terrain:
         req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
         if data is not None:
             req.add_header("Content-Type", "application/json")
-        with urllib.request.urlopen(req, context=self.ctx, timeout=60) as r:
+        with self.opener.open(req, timeout=60) as r:
             text = r.read().decode(errors="replace")
             if not text.strip():
                 return {}
@@ -333,10 +364,10 @@ def show_logs(t, analysis_id, step=None, lines=40):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--server", default=DEFAULT_SERVER, help="DE base URL (default: %(default)s)")
+    ap.add_argument("--server", default=DEFAULT_SERVER,
+                    help="DE base URL; https only, except http for localhost (default: %(default)s)")
     ap.add_argument("--zone", default=DEFAULT_ZONE,
                     help="iRODS zone, for default home/analyses paths (default: %(default)s)")
-    ap.add_argument("--insecure", action="store_true", help="skip TLS verification (debug only)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ping")
     sub.add_parser("apps").add_argument("query")
@@ -367,13 +398,13 @@ def main():
 
     if args.cmd == "ping":
         # Unauthenticated; just proves network + TLS reachability.
-        t = Terrain(args.server, "", "", args.insecure)
+        t = Terrain(args.server, "", "")
         print(t._raw("GET", "/"))
         return
 
     user = os.environ.get("TERRAIN_USER") or input("Username: ")
     password = os.environ.get("TERRAIN_PASSWORD") or getpass.getpass("Password: ")
-    t = Terrain(args.server, user, password, args.insecure)
+    t = Terrain(args.server, user, password)
 
     if args.cmd == "apps":
         for a in t.search_apps(args.query):

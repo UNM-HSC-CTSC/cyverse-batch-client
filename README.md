@@ -53,6 +53,11 @@ the `TERRAIN_SERVER` / `TERRAIN_ZONE` environment variables, then to the SW CACT
 
 The zone is only used to build default paths (`/<zone>/home/<user>/analyses` for results).
 
+The server must use `https://`; plain `http://` is accepted only for `localhost`, for testing against
+a local server. The script checks the server's certificate, requires TLS 1.2 or newer, and refuses
+redirects, so your password and token are only ever sent to the server you named. If your DE uses a
+certificate from a private CA, point `SSL_CERT_FILE` at that CA's certificate.
+
 ## Commands
 
 | Command                                | What it does                                                                   |
